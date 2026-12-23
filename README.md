@@ -111,3 +111,7 @@ After installation:
 ## License
 
 [MIT](LICENSE)
+
+---
+
+*Unofficial community project — not affiliated with, sponsored by, or endorsed by MSI or SteelSeries.*

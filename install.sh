@@ -5,6 +5,8 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
 PERKEY_DIR="$HOME/.local/share/msi-perkeyrgb"
+PERKEY_REPO="https://github.com/Askannz/msi-perkeyrgb.git"
+PERKEY_COMMIT="e185a29e864bdda952b336940b047b5f97419d46"
 
 DO_RGB=false
 DO_FN=false
@@ -74,7 +76,11 @@ install_rgb() {
     mkdir -p "$BIN_DIR" "$APP_DIR"
 
     if [[ ! -d "$PERKEY_DIR" ]]; then
-        git clone --depth 1 https://github.com/Askannz/msi-perkeyrgb "$PERKEY_DIR"
+        mkdir -p "$PERKEY_DIR"
+        git -C "$PERKEY_DIR" init -q
+        git -C "$PERKEY_DIR" remote add origin "$PERKEY_REPO"
+        git -C "$PERKEY_DIR" fetch --depth 1 origin "$PERKEY_COMMIT"
+        git -C "$PERKEY_DIR" checkout -q FETCH_HEAD
     else
         echo "    $PERKEY_DIR already exists, skipping clone."
     fi
