@@ -1,0 +1,3 @@
+# SteelSeries KLC per-key RGB keyboard on MSI laptops (USB 1038:1122)
+# Priority < 73 is required so systemd's 73-seat-late.rules applies uaccess ACLs.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1038", ATTRS{idProduct}=="1122", TAG+="uaccess"

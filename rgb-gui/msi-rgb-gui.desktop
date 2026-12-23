@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MSI RGB Keyboard
+Comment=Control SteelSeries per-key RGB keyboard lighting on MSI laptops
+Exec=@BIN_DIR@/msi-rgb-gui
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Settings;HardwareSettings;
+Keywords=msi;rgb;keyboard;steelseries;backlight;gs66;
+StartupWMClass=local.msi.RgbControl

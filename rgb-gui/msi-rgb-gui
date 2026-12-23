@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+
+CONFIG_PATH = Path.home() / ".config/msi-rgb-gui.json"
+AUTOSTART_DIR = Path.home() / ".config/autostart"
+AUTOSTART_PATH = AUTOSTART_DIR / "msi-rgb-autostart.desktop"
+
+MODELS = [
+    "GS65",
+    "GE63",
+    "GE73",
+    "GE75",
+    "GS63",
+    "GS73",
+    "GS75",
+    "GL63",
+    "GT63",
+    "GX63",
+]
+
+QUICK_COLORS = [
+    ("White", "ffffff"),
+    ("Warm White", "ffddaa"),
+    ("Cyan", "00aaff"),
+    ("Blue", "0044ff"),
+    ("Purple", "8800ff"),
+    ("Pink", "ff00aa"),
+    ("Red", "ff0000"),
+    ("Orange", "ff5500"),
+    ("Yellow", "ffcc00"),
+    ("Green", "00cc44"),
+]
+
+PRESETS_GS65 = [
+    ("Rainbow Split", "rainbow-split"),
+    ("Aqua", "aqua"),
+    ("Chakra", "chakra"),
+    ("Disco", "disco"),
+    ("Drain", "drain"),
+    ("Freeway", "freeway"),
+    ("Roulette", "roulette"),
+    ("Default", "default"),
+]
+
+PRESETS_GEN1 = [
+    ("Aqua", "aqua"),
+    ("Chakra", "chakra"),
+    ("Disco", "disco"),
+    ("Drain", "drain"),
+    ("Freeway", "freeway"),
+    ("Gold", "gold"),
+    ("Rainbow Split", "rainbow-split"),
+    ("Roulette", "roulette"),
+]
+
+
+def find_msi_bin() -> str:
+    local_bin = Path.home() / ".local/bin/msi-perkeyrgb"
+    if local_bin.exists():
+        return str(local_bin)
+    return shutil.which("msi-perkeyrgb") or "msi-perkeyrgb"
+
+
+class MsiRgbWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(
+            application=app,
+            title="MSI RGB Keyboard",
+            default_width=460,
+            default_height=620,
+        )
+        self._lock = threading.Lock()
+        self._updating_picker = False
+        self._msi_bin = find_msi_bin()
+        self._state = self._load_state()
+        self._model = self._state.get("model", "GS65")
+        if self._model not in MODELS:
+            self._model = "GS65"
+
+        self._install_css()
+
+        self._toast_overlay = Adw.ToastOverlay()
+        toolbar_view = Adw.ToolbarView()
+        toolbar_view.add_top_bar(Adw.HeaderBar())
+
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        clamp = Adw.Clamp(maximum_size=500, tightening_threshold=400)
+        main_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=18,
+            margin_top=16,
+            margin_bottom=20,
+            margin_start=16,
+            margin_end=16,
+        )
+
+        # --- Section 1: Steady color ---
+        color_group = Adw.PreferencesGroup(
+            title="Steady Color",
+            description="Pick a custom color or choose a quick preset swatch",
+        )
+
+        picker_row = Adw.ActionRow(title="Custom Color")
+        self._hex_label = Gtk.Label(
+            label=f"#{self._state.get('color', '00aaff').upper()}",
+            css_classes=["dim-label", "monospace"],
+            margin_end=8,
+        )
+        dialog = Gtk.ColorDialog(with_alpha=False, title="Choose Keyboard Color")
+        self._color_button = Gtk.ColorDialogButton(dialog=dialog)
+        self._set_picker_hex(self._state.get("color", "00aaff"))
+        self._color_button.connect("notify::rgba", self._on_color_picked)
+        picker_row.add_suffix(self._hex_label)
+        picker_row.add_suffix(self._color_button)
+        color_group.add(picker_row)
+
+        swatches_box = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            max_children_per_line=5,
+            min_children_per_line=5,
+            row_spacing=10,
+            column_spacing=10,
+            margin_top=10,
+            margin_bottom=10,
+            margin_start=10,
+            margin_end=10,
+        )
+        for name, hex_code in QUICK_COLORS:
+            btn = Gtk.Button(
+                tooltip_text=f"{name} (#{hex_code})",
+                css_classes=["swatch-btn", f"swatch-{hex_code}"],
+            )
+            btn.connect("clicked", self._on_swatch_clicked, name, hex_code)
+            swatches_box.append(btn)
+
+        swatches_row = Adw.PreferencesRow(activatable=False, child=swatches_box)
+        color_group.add(swatches_row)
+        main_box.append(color_group)
+
+        # --- Section 2: Animated presets ---
+        preset_group = Adw.PreferencesGroup(
+            title="Animated Presets (SteelSeries)",
+            description="Built-in lighting profiles for the SteelSeries 1038:1122 controller",
+        )
+        self._presets_flow = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            max_children_per_line=2,
+            min_children_per_line=2,
+            row_spacing=8,
+            column_spacing=8,
+            margin_top=10,
+            margin_bottom=10,
+            margin_start=10,
+            margin_end=10,
+        )
+        self._populate_presets()
+
+        preset_row = Adw.PreferencesRow(activatable=False, child=self._presets_flow)
+        preset_group.add(preset_row)
+        main_box.append(preset_group)
+
+        # --- Section 3: Options & Power ---
+        options_group = Adw.PreferencesGroup(title="Options")
+
+        model_list = Gtk.StringList.new(MODELS)
+        self._model_row = Adw.ComboRow(
+            title="Keymap Profile",
+            subtitle="Use GS65 for GS66 Stealth models",
+            model=model_list,
+            selected=MODELS.index(self._model),
+        )
+        self._model_row.connect("notify::selected", self._on_model_changed)
+        options_group.add(self._model_row)
+
+        self._autostart_switch = Adw.SwitchRow(
+            title="Restore on Login",
+            subtitle="Automatically re-apply the last color or preset at startup",
+            active=AUTOSTART_PATH.exists(),
+        )
+        self._autostart_switch.connect("notify::active", self._on_autostart_toggled)
+        options_group.add(self._autostart_switch)
+
+        off_row = Adw.ActionRow(
+            title="Turn Off Backlight",
+            subtitle="Set all keys to black",
+        )
+        off_btn = Gtk.Button(
+            label="Turn Off",
+            valign=Gtk.Align.CENTER,
+            css_classes=["destructive-action"],
+        )
+        off_btn.connect("clicked", self._on_disable_clicked)
+        off_row.add_suffix(off_btn)
+        options_group.add(off_row)
+
+        main_box.append(options_group)
+
+        clamp.set_child(main_box)
+        scroll.set_child(clamp)
+        toolbar_view.set_content(scroll)
+        self._toast_overlay.set_child(toolbar_view)
+        self.set_content(self._toast_overlay)
+
+    def _populate_presets(self):
+        while (child := self._presets_flow.get_first_child()) is not None:
+            self._presets_flow.remove(child)
+        presets = PRESETS_GS65 if self._model == "GS65" else PRESETS_GEN1
+        for label, preset_id in presets:
+            btn = Gtk.Button(label=label, css_classes=["pill-preset"])
+            btn.connect("clicked", self._on_preset_clicked, label, preset_id)
+            self._presets_flow.append(btn)
+
+    def _install_css(self):
+        rules = [
+            ".swatch-btn { min-width: 38px; min-height: 38px; border-radius: 999px; border: 2px solid alpha(currentColor, 0.25); padding: 0; }",
+            ".swatch-btn:hover { border-color: alpha(currentColor, 0.75); }",
+            ".pill-preset { min-height: 36px; border-radius: 10px; }",
+        ]
+        for _, hex_code in QUICK_COLORS:
+            rules.append(
+                f".swatch-{hex_code} {{ background-color: #{hex_code}; background-image: none; }}"
+            )
+
+        provider = Gtk.CssProvider()
+        provider.load_from_string("\n".join(rules))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+
+    def _set_picker_hex(self, hex_code):
+        rgba = Gdk.RGBA()
+        if rgba.parse(f"#{hex_code}"):
+            self._updating_picker = True
+            self._color_button.set_rgba(rgba)
+            self._updating_picker = False
+
+    def _load_state(self):
+        try:
+            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return {"mode": "steady", "color": "00aaff", "model": "GS65"}
+
+    def _save_state(self):
+        self._state["model"] = self._model
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(json.dumps(self._state, indent=2), encoding="utf-8")
+        if self._autostart_switch.get_active():
+            self._write_autostart()
+
+    def _build_args(self, state):
+        model = state.get("model", self._model)
+        mode = state.get("mode")
+        if mode == "disable":
+            return [self._msi_bin, "--model", model, "-d"]
+        if mode == "preset":
+            return [self._msi_bin, "--model", model, "-p", state.get("preset", "aqua")]
+        return [self._msi_bin, "--model", model, "-s", state.get("color", "00aaff")]
+
+    def _write_autostart(self):
+        AUTOSTART_DIR.mkdir(parents=True, exist_ok=True)
+        cmd = " ".join(self._build_args(self._state))
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=MSI RGB Keyboard (Autostart)\n"
+            f"Exec={cmd}\n"
+            "X-GNOME-Autostart-enabled=true\n"
+            "NoDisplay=true\n"
+        )
+        AUTOSTART_PATH.write_text(content, encoding="utf-8")
+
+    def _on_model_changed(self, row, _pspec):
+        idx = row.get_selected()
+        if 0 <= idx < len(MODELS):
+            self._model = MODELS[idx]
+            self._populate_presets()
+            self._save_state()
+            self._show_toast(f"Profile: {self._model}")
+
+    def _on_autostart_toggled(self, row, _pspec):
+        if row.get_active():
+            self._write_autostart()
+            self._show_toast("Autostart enabled")
+        else:
+            AUTOSTART_PATH.unlink(missing_ok=True)
+            self._show_toast("Autostart disabled")
+
+    def _on_color_picked(self, button, _pspec):
+        if self._updating_picker:
+            return
+        rgba = button.get_rgba()
+        hex_code = (
+            f"{int(round(rgba.red * 255)):02x}"
+            f"{int(round(rgba.green * 255)):02x}"
+            f"{int(round(rgba.blue * 255)):02x}"
+        )
+        self._apply_color(hex_code, f"Color #{hex_code.upper()}")
+
+    def _on_swatch_clicked(self, _button, name, hex_code):
+        self._set_picker_hex(hex_code)
+        self._apply_color(hex_code, f"Color: {name}")
+
+    def _apply_color(self, hex_code, toast_msg):
+        self._hex_label.set_label(f"#{hex_code.upper()}")
+        self._state = {"mode": "steady", "color": hex_code, "model": self._model}
+        self._save_state()
+        self._run_async(self._build_args(self._state), toast_msg)
+
+    def _on_preset_clicked(self, _button, label, preset_id):
+        self._state = {"mode": "preset", "preset": preset_id, "model": self._model}
+        self._save_state()
+        self._run_async(self._build_args(self._state), f"Preset: {label}")
+
+    def _on_disable_clicked(self, _button):
+        self._state = {"mode": "disable", "model": self._model}
+        self._save_state()
+        self._run_async(self._build_args(self._state), "Backlight turned off")
+
+    def _run_async(self, args, success_msg):
+        def worker():
+            with self._lock:
+                try:
+                    proc = subprocess.run(
+                        args,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    if proc.returncode == 0:
+                        GLib.idle_add(self._show_toast, success_msg)
+                    else:
+                        err = (
+                            proc.stderr or proc.stdout or f"Exit code {proc.returncode}"
+                        ).strip()
+                        GLib.idle_add(self._show_toast, f"Error: {err[:80]}")
+                except Exception as exc:
+                    GLib.idle_add(self._show_toast, f"Error: {exc}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_toast(self, text):
+        toast = Adw.Toast(title=text, timeout=2)
+        self._toast_overlay.add_toast(toast)
+        return False
+
+
+class MsiRgbApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="local.msi.RgbControl")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = MsiRgbWindow(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    app = MsiRgbApp()
+    raise SystemExit(app.run(None))

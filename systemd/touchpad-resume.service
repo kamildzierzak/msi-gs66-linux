@@ -1,0 +1,10 @@
+[Unit]
+Description=Reset I2C-HID touchpad into Precision Touchpad mode after resume
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'modprobe -r i2c_hid_acpi && sleep 1 && modprobe i2c_hid_acpi'
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

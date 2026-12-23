@@ -1,0 +1,5 @@
+# MSI GS66 Stealth 10SF (MS-16V1): Fn+F3 sends Ctrl+Super+scancode 0x76
+# Upstream systemd 60-keyboard.hwdb uses svnMICRO-STAR*:pn*Stealth GS66* which
+# does not match DMI "svnMicro-StarInternationalCo.,Ltd.:pnGS66Stealth10SF".
+evdev:atkbd:dmi:bvn*:bvr*:bd*:svnMicro-Star*:pnGS66Stealth*:*
+ KEYBOARD_KEY_76=touchpad_toggle
