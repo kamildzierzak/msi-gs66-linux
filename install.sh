@@ -110,7 +110,12 @@ install_fn_touchpad() {
 }
 
 install_resume_fix() {
-    echo "==> Installing post-resume I2C-HID touchpad reset service..."
+    echo "==> Installing I2C touchpad Runtime PM udev rule and post-resume reset service..."
+    sudo install -m 644 "$REPO_DIR/udev/70-msi-touchpad-pm.rules" /etc/udev/rules.d/70-msi-touchpad-pm.rules
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --action=change --subsystem-match=pci --attr-match=vendor=0x8086 --attr-match=device=0x06ea
+    sudo udevadm trigger --action=change --subsystem-match=platform --attr-match=driver=i2c_designware
+    sudo udevadm trigger --action=change --subsystem-match=i2c --sysname-match="i2c-CUST0001:00"
     sudo install -m 644 "$REPO_DIR/systemd/touchpad-resume.service" /etc/systemd/system/touchpad-resume.service
     sudo systemctl daemon-reload
     sudo systemctl enable touchpad-resume.service

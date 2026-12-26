@@ -32,10 +32,11 @@ Because `hwdb` matching is case-sensitive (`Micro-Star` vs `MICRO-STAR`) and wor
 
 `udev/99-msi-gs66.hwdb` fixes the DMI match so GNOME handles `Fn + F3` natively with OSD feedback.
 
-### 3. Touchpad Fallback After Suspend/Resume (`systemd/touchpad-resume.service`)
-**Root cause:** The Synaptics I2C-HID touchpad (`CUST0001:00 06CB:CDAD`) exposes two kernel input devices (`Touchpad` and `Mouse`). After suspend/resume, it can drop out of Precision Touchpad mode into legacy Mouse emulation mode — breaking two-finger scrolling and causing the touchpad to keep moving even when disabled in GNOME (`send-events='disabled'`).
+### 3. Touchpad Fallback After Suspend or Idle (`systemd/touchpad-resume.service` & `udev/70-msi-touchpad-pm.rules`)
+**Root cause:** The Synaptics I2C-HID touchpad (`CUST0001:00 06CB:CDAD`) exposes two kernel input devices (`Touchpad` and `Mouse`). After system suspend/resume **or** repeated runtime power-management (`D3hot`) autosuspend cycles on the parent Intel LPSS / `i2c_designware` controller (`8086:06ea`), the touchpad can drop out of Precision Touchpad mode into legacy Mouse emulation mode — breaking two-finger scrolling and causing the touchpad to keep moving even when disabled in GNOME (`send-events='disabled'`).
 
-`systemd/touchpad-resume.service` reloads `i2c_hid_acpi` after resume/hibernate so the touchpad re-initializes cleanly under `hid-multitouch`.
+- `udev/70-msi-touchpad-pm.rules` disables aggressive runtime autosuspend (`power/control = on`) for the touchpad's I2C controller chain so multi-day uptime stays stable.
+- `systemd/touchpad-resume.service` reloads `i2c_hid_acpi` after suspend/hibernate (with a short settle delay) and re-applies `power/control = on` so the touchpad re-initializes cleanly under `hid-multitouch`.
 
 ---
 

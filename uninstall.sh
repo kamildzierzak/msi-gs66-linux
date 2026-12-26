@@ -25,6 +25,11 @@ if [[ -f /etc/udev/hwdb.d/99-msi-gs66.hwdb ]]; then
     sudo udevadm trigger --subsystem-match=input
 fi
 
+if [[ -f /etc/udev/rules.d/70-msi-touchpad-pm.rules ]]; then
+    sudo rm -f /etc/udev/rules.d/70-msi-touchpad-pm.rules
+    sudo udevadm control --reload-rules
+fi
+
 if [[ -f /etc/udev/rules.d/70-msi-rgb.rules ]]; then
     sudo rm -f /etc/udev/rules.d/70-msi-rgb.rules
     sudo udevadm control --reload-rules

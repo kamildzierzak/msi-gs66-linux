@@ -1,0 +1,5 @@
+# Prevent Intel LPSS / DesignWare I2C controller and Synaptics 06CB:CDAD touchpad
+# from entering runtime suspend (D3hot), which can drop the touchpad into legacy Mouse mode.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x06ea", ATTR{subsystem_vendor}=="0x1462", ATTR{subsystem_device}=="0x12ae", ATTR{power/control}="on"
+ACTION=="add|change", SUBSYSTEM=="platform", DRIVER=="i2c_designware", ATTRS{vendor}=="0x8086", ATTRS{device}=="0x06ea", ATTR{power/control}="on"
+ACTION=="add|change", SUBSYSTEM=="i2c", KERNEL=="i2c-CUST0001:00", ATTR{power/control}="on"

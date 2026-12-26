@@ -4,7 +4,7 @@ After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'modprobe -r i2c_hid_acpi && sleep 1 && modprobe i2c_hid_acpi'
+ExecStart=/bin/sh -c 'sleep 2 && modprobe -r i2c_hid_acpi && sleep 1 && modprobe i2c_hid_acpi && for d in /sys/bus/i2c/devices/i2c-CUST0001:00 /sys/bus/i2c/devices/i2c-CUST0001:00/.. /sys/bus/i2c/devices/i2c-CUST0001:00/../.. /sys/bus/i2c/devices/i2c-CUST0001:00/../../..; do [ -w "$d/power/control" ] && echo on > "$d/power/control"; done'
 
 [Install]
 WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
