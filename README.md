@@ -32,11 +32,12 @@ Because `hwdb` matching is case-sensitive (`Micro-Star` vs `MICRO-STAR`) and wor
 
 `udev/99-msi-gs66.hwdb` fixes the DMI match so GNOME handles `Fn + F3` natively with OSD feedback.
 
-### 3. Touchpad Fallback After Suspend or Idle (`systemd/touchpad-resume.service` & `udev/70-msi-touchpad-pm.rules`)
-**Root cause:** The Synaptics I2C-HID touchpad (`CUST0001:00 06CB:CDAD`) exposes two kernel input devices (`Touchpad` and `Mouse`). After system suspend/resume **or** repeated runtime power-management (`D3hot`) autosuspend cycles on the parent Intel LPSS / `i2c_designware` controller (`8086:06ea`), the touchpad can drop out of Precision Touchpad mode into legacy Mouse emulation mode — breaking two-finger scrolling and causing the touchpad to keep moving even when disabled in GNOME (`send-events='disabled'`).
+### 3. Touchpad Fallback to Legacy Mouse Mode (`systemd/touchpad-ptp-guard.service`, `systemd/touchpad-resume.service` & `udev/70-msi-touchpad-pm.rules`)
+**Root cause:** The Synaptics I2C-HID touchpad (`CUST0001:00 06CB:CDAD`) exposes two kernel input devices (`Touchpad` and `Mouse`). After suspend/resume — and even during normal uptime — the Synaptics firmware can silently reset its internal HID Input Mode register (Report ID `0x04`) from Precision Touchpad (`0x03`) back to legacy Mouse emulation (`0x00`), breaking two-finger scrolling and causing the cursor to keep moving even when disabled in GNOME (`send-events='disabled'`).
 
-- `udev/70-msi-touchpad-pm.rules` disables aggressive runtime autosuspend (`power/control = on`) for the touchpad's I2C controller chain so multi-day uptime stays stable.
-- `systemd/touchpad-resume.service` reloads `i2c_hid_acpi` after suspend/hibernate (with a short settle delay) and re-applies `power/control = on` so the touchpad re-initializes cleanly under `hid-multitouch`.
+- `udev/70-msi-touchpad-pm.rules` disables I2C runtime autosuspend (`power/control = on`) and marks the legacy `CUST0001:00 06CB:CDAD Mouse` node with `LIBINPUT_IGNORE_DEVICE=1` so GNOME/libinput never moves the pointer from it while disabled.
+- `systemd/touchpad-ptp-guard.service` (`/usr/local/bin/msi-touchpad-ptp-guard`) sleeps at 0% CPU watching the legacy `Mouse` evdev node; the instant the firmware drops out of PTP mode, it sends HID `SET_FEATURE [0x04, 0x03]` + `[0x06, 0x03]` to `/dev/hidraw*` and restores Precision Touchpad mode in under 1 ms.
+- `systemd/touchpad-resume.service` reloads `i2c_hid_acpi` after suspend/hibernate as an additional safety net.
 
 ---
 

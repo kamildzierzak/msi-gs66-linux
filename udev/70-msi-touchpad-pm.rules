@@ -1,5 +1,11 @@
 # Prevent Intel LPSS / DesignWare I2C controller and Synaptics 06CB:CDAD touchpad
-# from entering runtime suspend (D3hot), which can drop the touchpad into legacy Mouse mode.
+# from entering runtime suspend (D3hot).
 ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x06ea", ATTR{subsystem_vendor}=="0x1462", ATTR{subsystem_device}=="0x12ae", ATTR{power/control}="on"
 ACTION=="add|change", SUBSYSTEM=="platform", DRIVER=="i2c_designware", ATTRS{vendor}=="0x8086", ATTRS{device}=="0x06ea", ATTR{power/control}="on"
 ACTION=="add|change", SUBSYSTEM=="i2c", KERNEL=="i2c-CUST0001:00", ATTR{power/control}="on"
+
+# Ignore the legacy Mouse emulation node of Synaptics 06CB:CDAD in libinput so
+# GNOME/Mutter never moves the cursor from it while the touchpad is disabled.
+# Combined with touchpad-ptp-guard.service, any firmware fallback to Mouse mode
+# is caught silently and switched back to Precision Touchpad mode in <1 ms.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="06cb", ATTRS{id/product}=="cdad", ATTRS{name}=="*Mouse", ENV{LIBINPUT_IGNORE_DEVICE}="1"

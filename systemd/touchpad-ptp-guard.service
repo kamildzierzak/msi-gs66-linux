@@ -1,0 +1,17 @@
+[Unit]
+Description=Keep Synaptics 06CB:CDAD touchpad in Precision Touchpad mode
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/msi-touchpad-ptp-guard
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

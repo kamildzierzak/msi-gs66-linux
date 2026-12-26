@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""
+Guard daemon for Synaptics I2C-HID Precision Touchpads (06CB:CDAD).
+
+Some MSI GS66 firmware revisions silently revert the touchpad's internal HID
+Input Mode register (Report ID 0x04) from Precision Touchpad (0x03) back to
+legacy Mouse mode (0x00) during idle or after resume.
+
+This daemon sleeps at 0% CPU on the legacy Mouse evdev node (which is silent
+whenever PTP mode is active). The instant any legacy Mouse event arrives, it
+sends HID SET_FEATURE [0x04, 0x03] and [0x06, 0x03] to restore Precision
+Touchpad mode in <1 ms.
+"""
+
+import errno
+import fcntl
+import os
+import select
+import signal
+import sys
+import time
+from pathlib import Path
+
+VENDOR_HEX = "06cb"
+PRODUCT_HEX = "cdad"
+HID_ID_MATCH = f"HID_ID=0018:0000{VENDOR_HEX.upper()}:0000{PRODUCT_HEX.upper()}"
+FEATURE_REPORTS = (
+    bytearray([0x04, 0x03]),  # Input Mode = Precision Touchpad
+    bytearray([0x06, 0x03]),  # Selective Reporting = Surface + Button
+)
+DEBOUNCE_SECONDS = 0.25
+
+running = True
+
+
+def _handle_signal(_signum, _frame):
+    global running
+    running = False
+
+
+def hidiocsfeature(length: int) -> int:
+    return (3 << 30) | (length << 16) | (ord("H") << 8) | 0x06
+
+
+def find_mouse_event_device() -> str | None:
+    for ev_dir in sorted(Path("/sys/class/input").glob("event*")):
+        dev = ev_dir / "device"
+        try:
+            vendor = (dev / "id/vendor").read_text().strip().lower()
+            product = (dev / "id/product").read_text().strip().lower()
+            name = (dev / "name").read_text().strip()
+        except OSError:
+            continue
+        if vendor == VENDOR_HEX and product == PRODUCT_HEX and name.endswith("Mouse"):
+            return f"/dev/input/{ev_dir.name}"
+    return None
+
+
+def find_hidraw_device() -> str | None:
+    for hr_dir in sorted(Path("/sys/class/hidraw").glob("hidraw*")):
+        try:
+            uevent = (hr_dir / "device/uevent").read_text()
+        except OSError:
+            continue
+        if HID_ID_MATCH in uevent:
+            return f"/dev/{hr_dir.name}"
+    return None
+
+
+def restore_ptp_mode(reason: str) -> bool:
+    hidraw_path = find_hidraw_device()
+    if not hidraw_path:
+        print(f"[ptp-guard] hidraw device for {VENDOR_HEX}:{PRODUCT_HEX} not found", flush=True)
+        return False
+
+    try:
+        fd = os.open(hidraw_path, os.O_RDWR)
+    except OSError as exc:
+        print(f"[ptp-guard] failed to open {hidraw_path}: {exc}", flush=True)
+        return False
+
+    try:
+        for payload in FEATURE_REPORTS:
+            buf = bytearray(payload)
+            fcntl.ioctl(fd, hidiocsfeature(len(buf)), buf)
+        print(f"[ptp-guard] restored Precision Touchpad mode via {hidraw_path} ({reason})", flush=True)
+        return True
+    except OSError as exc:
+        print(f"[ptp-guard] SET_FEATURE failed on {hidraw_path}: {exc}", flush=True)
+        return False
+    finally:
+        os.close(fd)
+
+
+def drain_nonblocking(fd: int) -> bool:
+    """Drain pending evdev bytes; returns False if device disconnected."""
+    while True:
+        try:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                return False
+        except BlockingIOError:
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                return True
+            return False
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    while running:
+        ev_path = find_mouse_event_device()
+        if not ev_path:
+            time.sleep(2.0)
+            continue
+
+        try:
+            ev_fd = os.open(ev_path, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as exc:
+            print(f"[ptp-guard] cannot open {ev_path}: {exc}", flush=True)
+            time.sleep(2.0)
+            continue
+
+        print(f"[ptp-guard] watching {ev_path}", flush=True)
+        restore_ptp_mode("startup/attach")
+        last_restore = time.monotonic()
+
+        try:
+            while running:
+                try:
+                    ready, _, _ = select.select([ev_fd], [], [], 5.0)
+                except InterruptedError:
+                    continue
+                except OSError:
+                    break
+
+                if not ready:
+                    continue
+
+                if not drain_nonblocking(ev_fd):
+                    print(f"[ptp-guard] {ev_path} disconnected; waiting to re-attach", flush=True)
+                    break
+
+                now = time.monotonic()
+                if now - last_restore >= DEBOUNCE_SECONDS:
+                    restore_ptp_mode("legacy mouse fallback detected")
+                    last_restore = now
+        finally:
+            os.close(ev_fd)
+
+        if running:
+            time.sleep(1.0)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

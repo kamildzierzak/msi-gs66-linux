@@ -13,6 +13,12 @@ rm -rf "$PERKEY_DIR"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" 2>/dev/null || true
 
 echo "==> Removing system rules and systemd service (requires sudo)..."
+if [[ -f /etc/systemd/system/touchpad-ptp-guard.service ]]; then
+    sudo systemctl disable --now touchpad-ptp-guard.service 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/touchpad-ptp-guard.service /usr/local/bin/msi-touchpad-ptp-guard
+    sudo systemctl daemon-reload
+fi
+
 if [[ -f /etc/systemd/system/touchpad-resume.service ]]; then
     sudo systemctl disable touchpad-resume.service 2>/dev/null || true
     sudo rm -f /etc/systemd/system/touchpad-resume.service
